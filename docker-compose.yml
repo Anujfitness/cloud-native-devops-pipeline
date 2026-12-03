@@ -1,0 +1,9 @@
+services:
+  app:
+    build:
+      context: ./app
+    image: anujkhanduri/cloud-native-devops-pipeline:local
+    container_name: cloud-native-app
+    ports:
+      - "5000:5000"
+    restart: unless-stopped
