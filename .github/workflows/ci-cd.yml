@@ -58,7 +58,7 @@ jobs:
           tags: anujkhanduri/cloud-native-devops-pipeline:${{ steps.meta.outputs.tag }}
 
       - name: Scan image with Trivy
-        uses: aquasecurity/trivy-action@v0.29.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: anujkhanduri/cloud-native-devops-pipeline:${{ steps.meta.outputs.tag }}
           format: table
