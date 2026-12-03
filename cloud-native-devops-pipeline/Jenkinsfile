@@ -1,11 +1,14 @@
+
 pipeline {
     agent any
 
     environment {
-        DOCKER_IMAGE = "anujfitness/devops-capstone"
-        IMAGE_TAG    = "${BUILD_NUMBER}"
-        AWS_REGION   = "ap-south-1"
-        CLUSTER_NAME = "anuj-eks-cluster"
+        DOCKER_IMAGE = 'anujfitness/devops-capstone'
+        IMAGE_TAG = "${BUILD_NUMBER}"
+        AWS_REGION = 'ap-south-1'
+        CLUSTER_NAME = 'anuj-eks-cluster'
+        K8S_NAMESPACE = 'default'
+        DEPLOYMENT_NAME = 'flask-app-deployment'
     }
 
     stages {
@@ -17,36 +20,67 @@ pipeline {
 
         stage('2. Build Docker Image') {
             steps {
-                sh 'docker build -t $DOCKER_IMAGE:$IMAGE_TAG ./app'
-                sh 'docker tag $DOCKER_IMAGE:$IMAGE_TAG $DOCKER_IMAGE:latest'
+                sh '''
+                    docker build -t ${DOCKER_IMAGE}:${IMAGE_TAG} ./app
+                    docker tag ${DOCKER_IMAGE}:${IMAGE_TAG} ${DOCKER_IMAGE}:latest
+                '''
             }
         }
 
-        stage('3. Trivy Container Security Scan') {
+        stage('3. Trivy Security Scan') {
             steps {
-                sh 'trivy image --exit-code 0 --severity HIGH,CRITICAL $DOCKER_IMAGE:$IMAGE_TAG'
+                sh '''
+                    trivy image \
+                    --exit-code 1 \
+                    --severity HIGH,CRITICAL \
+                    --ignore-unfixed \
+                    ${DOCKER_IMAGE}:${IMAGE_TAG}
+                '''
             }
         }
 
-        stage('4. Push Image to DockerHub') {
+        stage('4. Push Image to Docker Hub') {
             steps {
-                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
-                    sh 'echo $DOCKER_PASS | docker login -u $DOCKER_USER --password-stdin'
-                    sh 'docker push $DOCKER_IMAGE:$IMAGE_TAG'
-                    sh 'docker push $DOCKER_IMAGE:latest'
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-creds',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_PASS'
+                    )
+                ]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login \
+                        -u "$DOCKER_USER" --password-stdin
+
+                        docker push ${DOCKER_IMAGE}:${IMAGE_TAG}
+                        docker push ${DOCKER_IMAGE}:latest
+
+                        docker logout
+                    '''
                 }
             }
         }
 
         stage('5. Deploy to AWS EKS') {
             steps {
-                withAWS(credentials: 'aws-creds', region: "${AWS_REGION}") {
-                    sh """
-                    aws eks update-kubeconfig --region $AWS_REGION --name $CLUSTER_NAME
-                    sed -i "s|anujfitness/devops-capstone:latest|$DOCKER_IMAGE:$IMAGE_TAG|g" k8s/deployment.yaml
-                    kubectl apply -f k8s/
-                    kubectl rollout status deployment/flask-app-deployment
-                    """
+                withAWS(
+                    credentials: 'aws-creds',
+                    region: "${AWS_REGION}"
+                ) {
+                    sh '''
+                        aws eks update-kubeconfig \
+                        --region ${AWS_REGION} \
+                        --name ${CLUSTER_NAME}
+
+                        sed -i "s|anujfitness/devops-capstone:latest|${DOCKER_IMAGE}:${IMAGE_TAG}|g" k8s/deployment.yaml
+
+                        kubectl apply -n ${K8S_NAMESPACE} -f k8s/
+
+                        kubectl rollout status \
+                        deployment/${DEPLOYMENT_NAME} \
+                        -n ${K8S_NAMESPACE} \
+                        --timeout=180s
+                    '''
                 }
             }
         }
@@ -54,7 +88,18 @@ pipeline {
 
     post {
         always {
-            sh 'docker rmi $DOCKER_IMAGE:$IMAGE_TAG || true'
+            sh '''
+                docker rmi ${DOCKER_IMAGE}:${IMAGE_TAG} || true
+                docker rmi ${DOCKER_IMAGE}:latest || true
+            '''
+        }
+
+        success {
+            echo 'CI/CD Pipeline completed successfully!'
+        }
+
+        failure {
+            echo 'CI/CD Pipeline failed. Check the Jenkins console output.'
         }
     }
 }
