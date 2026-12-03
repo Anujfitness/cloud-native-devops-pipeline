@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Build stage
-FROM python:3.11-slim AS builder
+FROM python:3.12-slim AS builder
 
 ENV VIRTUAL_ENV=/opt/venv
 RUN python -m venv "$VIRTUAL_ENV"
@@ -13,10 +13,10 @@ COPY requirements.txt .
 RUN python -m pip install --no-cache-dir --upgrade pip "setuptools>=84.2.1" "wheel>=0.48.0" "jaraco.context>=6.1.2" && python -m pip install --no-cache-dir -r requirements.txt
 
 # Runtime stage
-FROM python:3.11-slim AS runtime
+FROM python:3.12-slim AS runtime
 
 # Remove setuptools from the base interpreter; the app uses the patched venv from builder.
-RUN apt-get update && apt-get upgrade -y && (python -m pip uninstall -y pip setuptools || true) && rm -f /usr/local/lib/python3.11/ensurepip/_bundled/setuptools-*.whl && apt-get clean && rm -rf /var/lib/apt/lists/* && groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --home-dir /app app
+RUN apt-get update && apt-get upgrade -y && apt-get clean && rm -rf /var/lib/apt/lists/* && groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --home-dir /app app
 
 ENV VIRTUAL_ENV=/opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
