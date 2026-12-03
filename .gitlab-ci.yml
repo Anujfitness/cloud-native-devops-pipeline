@@ -1,0 +1,75 @@
+stages: [test, build, scan, push, deploy]
+
+variables:
+  DOCKER_IMAGE: "anujkhanduri/cloud-native-devops-pipeline"
+  DOCKER_TLS_CERTDIR: "/certs"
+  DOCKER_HOST: "tcp://docker:2376"
+  DOCKER_TLS_VERIFY: "1"
+  DOCKER_CERT_PATH: "$DOCKER_TLS_CERTDIR/client"
+  AWS_DEFAULT_REGION: "ap-south-1"
+  CLUSTER_NAME: "anuj-eks-cluster"
+  K8S_NAMESPACE: "cloud-native"
+
+unit_tests:
+  stage: test
+  image: python:3.11-slim
+  script:
+    - pip install --no-cache-dir -r app/requirements.txt
+    - python -m unittest discover -s app -p 'test_*.py' -v
+
+build_image:
+  stage: build
+  image: docker:27.5.1-cli
+  services:
+    - name: docker:27.5.1-dind
+      command: ["--tls=true"]
+  script:
+    - docker build --pull -t "$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA" ./app
+    - docker save "$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA" -o image.tar
+  artifacts:
+    paths: [image.tar]
+    expire_in: 1 day
+
+trivy_scan:
+  stage: scan
+  image:
+    name: aquasec/trivy:0.58.2
+    entrypoint: [""]
+  dependencies: [build_image]
+  script:
+    - trivy image --input image.tar --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
+push_registry:
+  stage: push
+  image: docker:27.5.1-cli
+  services:
+    - name: docker:27.5.1-dind
+      command: ["--tls=true"]
+  dependencies: [build_image]
+  script:
+    - docker load -i image.tar
+    - echo "$DOCKER_PASSWORD" | docker login -u "$DOCKER_USERNAME" --password-stdin
+    - docker push "$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA"
+    - docker tag "$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA" "$DOCKER_IMAGE:latest"
+    - docker push "$DOCKER_IMAGE:latest"
+    - docker logout
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+# Requires a privileged Docker executor for DinD and AWS credentials as masked CI variables.
+deploy_eks:
+  stage: deploy
+  image: amazon/aws-cli:2
+  needs: [push_registry]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DEPLOY_TO_EKS == "true"'
+  before_script:
+    - yum install -y curl tar gzip
+    - curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+    - chmod +x /usr/local/bin/kubectl
+  script:
+    - aws eks update-kubeconfig --region "$AWS_DEFAULT_REGION" --name "$CLUSTER_NAME"
+    - kubectl apply -f k8s/namespace.yaml
+    - kubectl apply -f k8s/deployment.yaml -f k8s/service.yaml
+    - kubectl set image deployment/flask-app flask-container="$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA" -n "$K8S_NAMESPACE"
+    - kubectl rollout status deployment/flask-app -n "$K8S_NAMESPACE" --timeout=180s

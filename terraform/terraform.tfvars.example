@@ -1,0 +1,5 @@
+aws_region       = "ap-south-1"
+cluster_name     = "anuj-eks-cluster"
+kubernetes_version = "1.36"
+# IMPORTANT: replace with your own public IPv4 address followed by /32.
+cluster_endpoint_public_access_cidrs = ["YOUR_PUBLIC_IP/32"]

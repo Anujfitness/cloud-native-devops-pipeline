@@ -1,0 +1,14 @@
+# Optional public AWS LoadBalancer Service. This can create billable AWS resources.
+apiVersion: v1
+kind: Service
+metadata:
+  name: flask-app-public
+  namespace: cloud-native
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: flask-app
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
